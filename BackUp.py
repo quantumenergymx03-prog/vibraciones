@@ -11,6 +11,7 @@ import numpy as np
 from datetime import datetime, timedelta
 from collections import defaultdict
 import matplotlib
+from matplotlib.patches import Ellipse
 import re
 import joblib
 import warnings
@@ -8885,10 +8886,17 @@ class MainApp:
             t = np.asarray(t_segment, dtype=float).ravel()
             x = np.asarray(x_segment, dtype=float).ravel()
             y = np.asarray(y_segment, dtype=float).ravel()
-            if t.size < 32 or x.size != t.size or y.size != t.size:
+            min_len = min(t.size, x.size, y.size)
+            if min_len < 16:
                 return None
+            if t.size != min_len:
+                t = t[:min_len]
+            if x.size != min_len:
+                x = x[:min_len]
+            if y.size != min_len:
+                y = y[:min_len]
             valid = np.isfinite(t) & np.isfinite(x) & np.isfinite(y)
-            if np.count_nonzero(valid) < 32:
+            if np.count_nonzero(valid) < 16:
                 return None
             t = t[valid]
             x = x[valid]
@@ -9108,8 +9116,8 @@ class MainApp:
                 std_y_vis,
                 corr_vis,
                 eig_ratio_vis,
-                _,
-                _,
+                eigvals_vis,
+                eigvecs_vis,
             ) = _compute_orbit_stats(x_visual_path, y_visual_path)
 
             def _is_degenerate(std_a: Optional[float], std_b: Optional[float], corr_value: Optional[float], ratio_value: Optional[float]) -> bool:
@@ -9381,6 +9389,33 @@ class MainApp:
             if not np.isfinite(span) or span <= 0:
                 span = float(np.nanmax(radial)) if radial.size else 1.0
             lim = float(span) * 1.1 if span > 0 else 1.0
+            ellipse_eigvals = eigvals_vis if eigvals_vis is not None else eigvals_raw
+            ellipse_eigvecs = eigvecs_vis if eigvecs_vis is not None else eigvecs
+            if ellipse_eigvals is not None and ellipse_eigvecs is not None:
+                try:
+                    n_std = 2.5
+                    major = float(np.sqrt(max(ellipse_eigvals[0], 1e-18)) * n_std * 2.0)
+                    minor = float(np.sqrt(max(ellipse_eigvals[-1], 1e-18)) * n_std * 2.0)
+                    min_axis = max(lim * 0.02, major * 0.05)
+                    major = max(major, min_axis)
+                    minor = max(minor, min_axis * 0.6)
+                    vec = ellipse_eigvecs[:, 0]
+                    theta = float(np.degrees(np.arctan2(vec[1], vec[0])))
+                    ellipse = Ellipse(
+                        (0.0, 0.0),
+                        width=major,
+                        height=minor,
+                        angle=theta,
+                        edgecolor=accent,
+                        facecolor=_tone_color(accent, dark_mode, blend=0.65),
+                        linewidth=1.2,
+                        alpha=0.35,
+                        label="Elipse estimada",
+                        zorder=3,
+                    )
+                    ax.add_patch(ellipse)
+                except Exception:
+                    pass
             ax.set_xlim(-lim, lim)
             ax.set_ylim(-lim, lim)
             peak_idx = np.array([], dtype=int)
