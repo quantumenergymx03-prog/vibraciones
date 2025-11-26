@@ -11,6 +11,7 @@ import numpy as np
 from datetime import datetime, timedelta
 from collections import defaultdict
 import matplotlib
+from matplotlib.patches import Ellipse
 import re
 import joblib
 import warnings
@@ -4547,16 +4548,16 @@ class MainApp:
                     y_col = getattr(self, 'orbit_y_dd', None).value if getattr(self, 'orbit_y_dd', None) else self.orbit_axis_y_pref
                     if x_col and y_col and x_col in self.current_df.columns and y_col in self.current_df.columns:
                         try:
-                            x_seg_pdf = segment_df[x_col].to_numpy()
-                            y_seg_pdf = segment_df[y_col].to_numpy()
+                            x_seg_pdf = pd.to_numeric(segment_df[x_col], errors="coerce").to_numpy()
+                            y_seg_pdf = pd.to_numeric(segment_df[y_col], errors="coerce").to_numpy()
                         except Exception:
-                            x_seg_pdf = self.current_df[x_col].to_numpy()
-                            y_seg_pdf = self.current_df[y_col].to_numpy()
+                            x_seg_pdf = pd.to_numeric(self.current_df[x_col], errors="coerce").to_numpy()
+                            y_seg_pdf = pd.to_numeric(self.current_df[y_col], errors="coerce").to_numpy()
                         try:
-                            t_orbit_source = segment_df[time_col].to_numpy()
+                            t_orbit_source = pd.to_numeric(segment_df[time_col], errors="coerce").to_numpy()
                         except Exception:
                             try:
-                                base_time = self.current_df[time_col].to_numpy()
+                                base_time = pd.to_numeric(self.current_df[time_col], errors="coerce").to_numpy()
                                 t_orbit_source = base_time[segment_idx]
                             except Exception:
                                 t_orbit_source = t_seg
@@ -8882,13 +8883,27 @@ class MainApp:
         dark_mode: bool,
     ):
         try:
+            def _orbit_debug(msg: str):
+                try:
+                    self._log(f"[DEBUG] Órbita: {msg}")
+                except Exception:
+                    pass
             t = np.asarray(t_segment, dtype=float).ravel()
             x = np.asarray(x_segment, dtype=float).ravel()
             y = np.asarray(y_segment, dtype=float).ravel()
-            if t.size < 32 or x.size != t.size or y.size != t.size:
+            min_len = min(t.size, x.size, y.size)
+            if min_len < 16:
+                _orbit_debug(f"Datos insuficientes (len={min_len})")
                 return None
+            if t.size != min_len:
+                t = t[:min_len]
+            if x.size != min_len:
+                x = x[:min_len]
+            if y.size != min_len:
+                y = y[:min_len]
             valid = np.isfinite(t) & np.isfinite(x) & np.isfinite(y)
-            if np.count_nonzero(valid) < 32:
+            if np.count_nonzero(valid) < 16:
+                _orbit_debug("Menos de 16 muestras finitas")
                 return None
             t = t[valid]
             x = x[valid]
@@ -8935,6 +8950,8 @@ class MainApp:
             def _band_filter(arr: np.ndarray) -> np.ndarray:
                 nonlocal orbit_filter_applied, orbit_filter_warning
                 base = np.asarray(arr, dtype=float)
+                if base.size == 0:
+                    return base
                 base = base - np.nanmean(base)
                 base = np.nan_to_num(base, nan=0.0, posinf=0.0, neginf=0.0)
                 result = base.copy()
@@ -9108,8 +9125,8 @@ class MainApp:
                 std_y_vis,
                 corr_vis,
                 eig_ratio_vis,
-                _,
-                _,
+                eigvals_vis,
+                eigvecs_vis,
             ) = _compute_orbit_stats(x_visual_path, y_visual_path)
 
             def _is_degenerate(std_a: Optional[float], std_b: Optional[float], corr_value: Optional[float], ratio_value: Optional[float]) -> bool:
@@ -9381,6 +9398,33 @@ class MainApp:
             if not np.isfinite(span) or span <= 0:
                 span = float(np.nanmax(radial)) if radial.size else 1.0
             lim = float(span) * 1.1 if span > 0 else 1.0
+            ellipse_eigvals = eigvals_vis if eigvals_vis is not None else eigvals_raw
+            ellipse_eigvecs = eigvecs_vis if eigvecs_vis is not None else eigvecs
+            if ellipse_eigvals is not None and ellipse_eigvecs is not None:
+                try:
+                    n_std = 2.5
+                    major = float(np.sqrt(max(ellipse_eigvals[0], 1e-18)) * n_std * 2.0)
+                    minor = float(np.sqrt(max(ellipse_eigvals[-1], 1e-18)) * n_std * 2.0)
+                    min_axis = max(lim * 0.02, major * 0.05)
+                    major = max(major, min_axis)
+                    minor = max(minor, min_axis * 0.6)
+                    vec = ellipse_eigvecs[:, 0]
+                    theta = float(np.degrees(np.arctan2(vec[1], vec[0])))
+                    ellipse = Ellipse(
+                        (0.0, 0.0),
+                        width=major,
+                        height=minor,
+                        angle=theta,
+                        edgecolor=accent,
+                        facecolor=_tone_color(accent, dark_mode, blend=0.65),
+                        linewidth=1.2,
+                        alpha=0.35,
+                        label="Elipse estimada",
+                        zorder=3,
+                    )
+                    ax.add_patch(ellipse)
+                except Exception:
+                    pass
             ax.set_xlim(-lim, lim)
             ax.set_ylim(-lim, lim)
             peak_idx = np.array([], dtype=int)
@@ -9501,8 +9545,61 @@ class MainApp:
             if handles:
                 ax.legend(loc="upper right", fontsize=8)
             return fig
-        except Exception:
-            return None
+        except Exception as orbit_exc:
+            try:
+                self._log(f"[DEBUG] Órbita: trazado simple por error: {orbit_exc}")
+            except Exception:
+                pass
+            try:
+                x_safe = np.asarray(x_segment, dtype=float).ravel()
+                y_safe = np.asarray(y_segment, dtype=float).ravel()
+                n = min(x_safe.size, y_safe.size)
+                if n < 4:
+                    return None
+                x_safe = x_safe[:n]
+                y_safe = y_safe[:n]
+                finite = np.isfinite(x_safe) & np.isfinite(y_safe)
+                if np.count_nonzero(finite) < 4:
+                    return None
+                x_safe = x_safe[finite]
+                y_safe = y_safe[finite]
+                if x_safe.size > 4000:
+                    idx = np.linspace(0, x_safe.size - 1, 1400, dtype=int)
+                    x_safe = x_safe[idx]
+                    y_safe = y_safe[idx]
+                face = "#0f141b" if dark_mode else "white"
+                fig, axes = plt.subplots(1, 2, figsize=(11.5, 5.3))
+                fig.patch.set_facecolor(face)
+                ax_raw, ax_filtered = axes
+                for axis in axes:
+                    axis.set_facecolor(face)
+                raw_color = "#95a5a6"
+                filtered_color = self._accent_ui() if hasattr(self, "_accent_ui") else "#3498db"
+                ax_raw.plot(x_safe, y_safe, color=raw_color, linewidth=1.0, alpha=0.9)
+                ax_raw.set_title("Órbita – señal cruda (modo seguro)")
+                ax_raw.set_xlabel(x_label or "Canal X")
+                ax_raw.set_ylabel(y_label or "Canal Y")
+                lim_raw = float(np.nanmax(np.abs(np.concatenate((x_safe, y_safe))))) if x_safe.size else 1.0
+                lim_raw = lim_raw * 1.1 if np.isfinite(lim_raw) and lim_raw > 0 else 1.0
+                ax_raw.set_xlim(-lim_raw, lim_raw)
+                ax_raw.set_ylim(-lim_raw, lim_raw)
+                ax_raw.set_aspect("equal")
+                ax_raw.grid(True, linestyle="--", alpha=0.25)
+
+                # Reutiliza la misma serie para la vista filtrada para evitar un lienzo vacío.
+                ax_filtered.scatter(x_safe, y_safe, color=filtered_color, s=8, alpha=0.85)
+                ax_filtered.set_title("Órbita – vista básica")
+                ax_filtered.set_xlabel(x_label or "Canal X")
+                ax_filtered.set_ylabel(y_label or "Canal Y")
+                lim = lim_raw
+                ax_filtered.set_xlim(-lim, lim)
+                ax_filtered.set_ylim(-lim, lim)
+                ax_filtered.set_aspect("equal")
+                ax_filtered.grid(True, linestyle="--", alpha=0.25)
+                fig.suptitle("Trazado de órbita simplificado por error en el modo avanzado", fontsize=10)
+                return fig
+            except Exception:
+                return None
 
     def _format_fft_zoom_label(self, start: float, end: float, full_range: Tuple[float, float]) -> str:
         min_val, max_val = full_range
@@ -10118,6 +10215,11 @@ class MainApp:
         t_arr = t_arr[:min_len]
         x_arr = x_arr[:min_len]
         y_arr = y_arr[:min_len]
+        finite_mask = np.isfinite(t_arr) & np.isfinite(x_arr) & np.isfinite(y_arr)
+        if np.count_nonzero(finite_mask) >= 4:
+            t_arr = t_arr[finite_mask]
+            x_arr = x_arr[finite_mask]
+            y_arr = y_arr[finite_mask]
         period = getattr(self, "orbit_period_seconds", None)
         try:
             period = float(period) if period is not None else None
@@ -11584,16 +11686,16 @@ class MainApp:
                     y_col = getattr(self, 'orbit_y_dd', None).value if getattr(self, 'orbit_y_dd', None) else self.orbit_axis_y_pref
                     if x_col and y_col and x_col in self.current_df.columns and y_col in self.current_df.columns:
                         try:
-                            x_seg = segment_df[x_col].to_numpy()
-                            y_seg = segment_df[y_col].to_numpy()
+                            x_seg = pd.to_numeric(segment_df[x_col], errors="coerce").to_numpy()
+                            y_seg = pd.to_numeric(segment_df[y_col], errors="coerce").to_numpy()
                         except Exception:
-                            x_seg = self.current_df[x_col].to_numpy()
-                            y_seg = self.current_df[y_col].to_numpy()
+                            x_seg = pd.to_numeric(self.current_df[x_col], errors="coerce").to_numpy()
+                            y_seg = pd.to_numeric(self.current_df[y_col], errors="coerce").to_numpy()
                         try:
-                            t_orbit_source = segment_df[time_col].to_numpy()
+                            t_orbit_source = pd.to_numeric(segment_df[time_col], errors="coerce").to_numpy()
                         except Exception:
                             try:
-                                base_time = self.current_df[time_col].to_numpy()
+                                base_time = pd.to_numeric(self.current_df[time_col], errors="coerce").to_numpy()
                                 t_orbit_source = base_time[segment_idx]
                             except Exception:
                                 t_orbit_source = t_segment
