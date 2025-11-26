@@ -8943,6 +8943,8 @@ class MainApp:
             def _band_filter(arr: np.ndarray) -> np.ndarray:
                 nonlocal orbit_filter_applied, orbit_filter_warning
                 base = np.asarray(arr, dtype=float)
+                if base.size == 0:
+                    return base
                 base = base - np.nanmean(base)
                 base = np.nan_to_num(base, nan=0.0, posinf=0.0, neginf=0.0)
                 result = base.copy()
@@ -9536,8 +9538,61 @@ class MainApp:
             if handles:
                 ax.legend(loc="upper right", fontsize=8)
             return fig
-        except Exception:
-            return None
+        except Exception as orbit_exc:
+            try:
+                self._log(f"[DEBUG] Órbita: trazado simple por error: {orbit_exc}")
+            except Exception:
+                pass
+            try:
+                x_safe = np.asarray(x_segment, dtype=float).ravel()
+                y_safe = np.asarray(y_segment, dtype=float).ravel()
+                n = min(x_safe.size, y_safe.size)
+                if n < 4:
+                    return None
+                x_safe = x_safe[:n]
+                y_safe = y_safe[:n]
+                finite = np.isfinite(x_safe) & np.isfinite(y_safe)
+                if np.count_nonzero(finite) < 4:
+                    return None
+                x_safe = x_safe[finite]
+                y_safe = y_safe[finite]
+                if x_safe.size > 4000:
+                    idx = np.linspace(0, x_safe.size - 1, 1400, dtype=int)
+                    x_safe = x_safe[idx]
+                    y_safe = y_safe[idx]
+                face = "#0f141b" if dark_mode else "white"
+                fig, axes = plt.subplots(1, 2, figsize=(11.5, 5.3))
+                fig.patch.set_facecolor(face)
+                ax_raw, ax_filtered = axes
+                for axis in axes:
+                    axis.set_facecolor(face)
+                raw_color = "#95a5a6"
+                filtered_color = self._accent_ui() if hasattr(self, "_accent_ui") else "#3498db"
+                ax_raw.plot(x_safe, y_safe, color=raw_color, linewidth=1.0, alpha=0.9)
+                ax_raw.set_title("Órbita – señal cruda (modo seguro)")
+                ax_raw.set_xlabel(x_label or "Canal X")
+                ax_raw.set_ylabel(y_label or "Canal Y")
+                lim_raw = float(np.nanmax(np.abs(np.concatenate((x_safe, y_safe))))) if x_safe.size else 1.0
+                lim_raw = lim_raw * 1.1 if np.isfinite(lim_raw) and lim_raw > 0 else 1.0
+                ax_raw.set_xlim(-lim_raw, lim_raw)
+                ax_raw.set_ylim(-lim_raw, lim_raw)
+                ax_raw.set_aspect("equal")
+                ax_raw.grid(True, linestyle="--", alpha=0.25)
+
+                # Reutiliza la misma serie para la vista filtrada para evitar un lienzo vacío.
+                ax_filtered.scatter(x_safe, y_safe, color=filtered_color, s=8, alpha=0.85)
+                ax_filtered.set_title("Órbita – vista básica")
+                ax_filtered.set_xlabel(x_label or "Canal X")
+                ax_filtered.set_ylabel(y_label or "Canal Y")
+                lim = lim_raw
+                ax_filtered.set_xlim(-lim, lim)
+                ax_filtered.set_ylim(-lim, lim)
+                ax_filtered.set_aspect("equal")
+                ax_filtered.grid(True, linestyle="--", alpha=0.25)
+                fig.suptitle("Trazado de órbita simplificado por error en el modo avanzado", fontsize=10)
+                return fig
+            except Exception:
+                return None
 
     def _format_fft_zoom_label(self, start: float, end: float, full_range: Tuple[float, float]) -> str:
         min_val, max_val = full_range
