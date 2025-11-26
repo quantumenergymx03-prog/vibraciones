@@ -4548,16 +4548,16 @@ class MainApp:
                     y_col = getattr(self, 'orbit_y_dd', None).value if getattr(self, 'orbit_y_dd', None) else self.orbit_axis_y_pref
                     if x_col and y_col and x_col in self.current_df.columns and y_col in self.current_df.columns:
                         try:
-                            x_seg_pdf = segment_df[x_col].to_numpy()
-                            y_seg_pdf = segment_df[y_col].to_numpy()
+                            x_seg_pdf = pd.to_numeric(segment_df[x_col], errors="coerce").to_numpy()
+                            y_seg_pdf = pd.to_numeric(segment_df[y_col], errors="coerce").to_numpy()
                         except Exception:
-                            x_seg_pdf = self.current_df[x_col].to_numpy()
-                            y_seg_pdf = self.current_df[y_col].to_numpy()
+                            x_seg_pdf = pd.to_numeric(self.current_df[x_col], errors="coerce").to_numpy()
+                            y_seg_pdf = pd.to_numeric(self.current_df[y_col], errors="coerce").to_numpy()
                         try:
-                            t_orbit_source = segment_df[time_col].to_numpy()
+                            t_orbit_source = pd.to_numeric(segment_df[time_col], errors="coerce").to_numpy()
                         except Exception:
                             try:
-                                base_time = self.current_df[time_col].to_numpy()
+                                base_time = pd.to_numeric(self.current_df[time_col], errors="coerce").to_numpy()
                                 t_orbit_source = base_time[segment_idx]
                             except Exception:
                                 t_orbit_source = t_seg
@@ -8883,11 +8883,17 @@ class MainApp:
         dark_mode: bool,
     ):
         try:
+            def _orbit_debug(msg: str):
+                try:
+                    self._log(f"[DEBUG] Órbita: {msg}")
+                except Exception:
+                    pass
             t = np.asarray(t_segment, dtype=float).ravel()
             x = np.asarray(x_segment, dtype=float).ravel()
             y = np.asarray(y_segment, dtype=float).ravel()
             min_len = min(t.size, x.size, y.size)
             if min_len < 16:
+                _orbit_debug(f"Datos insuficientes (len={min_len})")
                 return None
             if t.size != min_len:
                 t = t[:min_len]
@@ -8897,6 +8903,7 @@ class MainApp:
                 y = y[:min_len]
             valid = np.isfinite(t) & np.isfinite(x) & np.isfinite(y)
             if np.count_nonzero(valid) < 16:
+                _orbit_debug("Menos de 16 muestras finitas")
                 return None
             t = t[valid]
             x = x[valid]
@@ -10208,6 +10215,11 @@ class MainApp:
         t_arr = t_arr[:min_len]
         x_arr = x_arr[:min_len]
         y_arr = y_arr[:min_len]
+        finite_mask = np.isfinite(t_arr) & np.isfinite(x_arr) & np.isfinite(y_arr)
+        if np.count_nonzero(finite_mask) >= 4:
+            t_arr = t_arr[finite_mask]
+            x_arr = x_arr[finite_mask]
+            y_arr = y_arr[finite_mask]
         period = getattr(self, "orbit_period_seconds", None)
         try:
             period = float(period) if period is not None else None
@@ -11674,16 +11686,16 @@ class MainApp:
                     y_col = getattr(self, 'orbit_y_dd', None).value if getattr(self, 'orbit_y_dd', None) else self.orbit_axis_y_pref
                     if x_col and y_col and x_col in self.current_df.columns and y_col in self.current_df.columns:
                         try:
-                            x_seg = segment_df[x_col].to_numpy()
-                            y_seg = segment_df[y_col].to_numpy()
+                            x_seg = pd.to_numeric(segment_df[x_col], errors="coerce").to_numpy()
+                            y_seg = pd.to_numeric(segment_df[y_col], errors="coerce").to_numpy()
                         except Exception:
-                            x_seg = self.current_df[x_col].to_numpy()
-                            y_seg = self.current_df[y_col].to_numpy()
+                            x_seg = pd.to_numeric(self.current_df[x_col], errors="coerce").to_numpy()
+                            y_seg = pd.to_numeric(self.current_df[y_col], errors="coerce").to_numpy()
                         try:
-                            t_orbit_source = segment_df[time_col].to_numpy()
+                            t_orbit_source = pd.to_numeric(segment_df[time_col], errors="coerce").to_numpy()
                         except Exception:
                             try:
-                                base_time = self.current_df[time_col].to_numpy()
+                                base_time = pd.to_numeric(self.current_df[time_col], errors="coerce").to_numpy()
                                 t_orbit_source = base_time[segment_idx]
                             except Exception:
                                 t_orbit_source = t_segment
